@@ -36,13 +36,26 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
 #play.on{background:#d5a262;color:#2e302d;border-color:#d5a262}
 #level{float:left;width:50%;height:48px;margin:0 14px 0 0}
 #level-val{float:left;line-height:48px;font-size:18px;font-family:Menlo,Courier,monospace}
+#svc-toggle{float:right;margin-right:10px;padding:14px 18px;font-size:17px;font-weight:bold;letter-spacing:1px;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
+#svc-toggle.on{border-color:#d5a262;color:#d5a262}
+#svc{margin-top:14px;background:#1d1f1c;border-radius:8px;padding:12px 18px;display:none}
+#svc.open{display:block}
+#svc h2{margin:4px 0 10px;font-size:15px;letter-spacing:1px;color:#d5a262}
+.fields{margin:0 -6px;font-size:0}
+.field{display:inline-block;vertical-align:top;width:25%;padding:6px;box-sizing:border-box;-webkit-box-sizing:border-box;font-size:15px;color:#9a9b94}
+.field input{display:block;width:100%;box-sizing:border-box;-webkit-box-sizing:border-box;margin-top:4px;height:48px;padding:0 10px;font-size:22px;font-family:Menlo,Courier,monospace;border-radius:6px;border:2px solid #3a3d39;background:#2e302d;color:#edede8;-webkit-appearance:none}
+.field input.bad{border-color:#e6a0b4}
+.svc-actions{overflow:hidden;margin-top:10px}
+.svc-actions button{float:left;margin-right:10px;padding:0 22px;height:48px;font-size:16px;font-weight:bold;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
+#svc-save{background:#d5a262;color:#2e302d;border-color:#d5a262}
+#svc-msg{float:left;line-height:48px;font-size:14px;color:#9a9b94}
 .foot{margin-top:14px;font-size:13px;color:#6b6d67}
 .foot a{color:#9a9b94}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><h1>CP-100 <span>/ PANEL</span></h1><button id="audio">NYALAKAN AUDIO</button></div>
+  <div class="top"><h1>CP-100 <span>/ PANEL</span></h1><button id="audio">NYALAKAN AUDIO</button><button id="svc-toggle">SERVICE</button></div>
   <div class="readout"><div id="hz">—</div><div id="status">AUDIO MATI</div></div>
   <div class="pads" id="pads"></div>
   <div class="row">
@@ -53,6 +66,11 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
   <div class="row">
     <label>LEVEL</label>
     <input id="level" type="range" min="0" max="100" step="1" value="100"><span id="level-val">100%</span>
+  </div>
+  <div id="svc">
+    <h2>SERVICE · FREKUENSI PAD (Hz)</h2>
+    <div class="fields" id="fields"></div>
+    <div class="svc-actions"><button id="svc-save">SIMPAN</button><button id="svc-cancel">BATAL</button><span id="svc-msg">20–4000 Hz · kosongkan = pad kosong</span></div>
   </div>
   <p class="foot">Tahan pad untuk bunyi, lepas untuk berhenti. Sequence 3 detik per pad. Preset sama dengan <a href="../">panel lengkap</a>.</p>
 </div>
@@ -174,15 +192,17 @@ function stopSeq(){if(!seq.on)return;seq.on=false;clearTimeout(seq.timer);seq.ti
 
 // UI
 var padEls=[];
-(function build(){
+function buildPads(){
   var box=$('pads'),i,el,p;
+  box.innerHTML='';padEls=[];
   for(i=0;i<8;i++){
     p=presets[i];el=document.createElement('div');
     el.className='pad'+(i%2?' alt':'')+(playable(i)?'':' empty');
     el.innerHTML='<div><b>'+(i+1)+'</b><i>'+(p?p.frequencyHz+' Hz':'KOSONG')+(p&&!playable(i)?' · LUAR BATAS':'')+'</i></div>';
     el.setAttribute('data-i',i);box.appendChild(el);padEls.push(el);
   }
-})();
+}
+buildPads();
 function render(silentStep){
   var i;
   for(i=0;i<8;i++){
@@ -231,13 +251,54 @@ $('level').addEventListener('change',setLevel,false);
 var keyDown=null;
 document.addEventListener('keydown',function(e){
   var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
-  if(n===null||keyDown!==null)return;keyDown=n;stopSeq();press(n);
+  if(n===null||keyDown!==null||e.target.tagName==='INPUT')return;keyDown=n;stopSeq();press(n);
 },false);
 document.addEventListener('keyup',function(e){
   var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
   if(n!==null&&n===keyDown){keyDown=null;release();}
 },false);
 window.addEventListener('pagehide',function(){stopSeq();release();},false);
+
+// SERVICE: edit pad frequencies. Saves in the full panel's preset format (v4), keeping each
+// pad's wave/fold/level; a new pad gets the full panel's defaults (sine, level 35%, no fold).
+var inputs=[];
+(function buildFields(){
+  var box=$('fields'),i,el;
+  for(i=0;i<8;i++){
+    el=document.createElement('label');el.className='field';
+    el.innerHTML='PAD '+(i+1)+'<input type="number" min="20" max="4000" step="0.1">';
+    box.appendChild(el);inputs.push(el.getElementsByTagName('input')[0]);
+  }
+})();
+function fillFields(){for(var i=0;i<8;i++){inputs[i].value=presets[i]?presets[i].frequencyHz:'';inputs[i].className='';}}
+function openSvc(open){
+  stopSeq();release();
+  $('svc').className=open?'open':'';$('svc-toggle').className=open?'on':'';
+  if(open){fillFields();$('svc-msg').innerHTML='20–4000 Hz · kosongkan = pad kosong';}
+}
+function saveSvc(){
+  var next=[],i,v,hz,bad=false;
+  for(i=0;i<8;i++){
+    v=inputs[i].value.replace(',','.').replace(/^\s+|\s+$/g,'');
+    inputs[i].className='';
+    // A number field reports unparsable text (e.g. a comma decimal) as '' plus badInput: not an empty pad.
+    if(inputs[i].validity&&inputs[i].validity.badInput){inputs[i].className='bad';bad=true;continue;}
+    if(v===''){next.push(null);continue;}
+    hz=Math.round(parseFloat(v)*10)/10;
+    if(!/^\d+(\.\d+)?$/.test(v)||!(hz>=20&&hz<=4000)){inputs[i].className='bad';bad=true;continue;}
+    var p=presets[i]||{levelPct:35,wave:'sine',foldPct:0,harmonics:'odd'};
+    next.push({frequencyHz:hz,levelPct:p.levelPct,wave:p.wave,foldPct:p.foldPct,harmonics:p.harmonics});
+  }
+  if(bad){$('svc-msg').innerHTML='Hz harus 20–4000';return;}
+  presets=next;
+  if(ctx){waves=[];for(i=0;i<8;i++)waves.push(presets[i]?periodicWave(ctx,presets[i]):null);}
+  buildPads();render();
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify({schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets}));$('svc-msg').innerHTML='TERSIMPAN';}
+  catch(e){$('svc-msg').innerHTML='TERSIMPAN SEMENTARA (storage penuh/privat)';}
+}
+tap('svc-toggle',function(){openSvc($('svc').className!=='open');});
+tap('svc-save',saveSvc);
+tap('svc-cancel',function(){openSvc(false);});
 render();
 })();
 </script>
