@@ -40,7 +40,10 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
 #svc-toggle.on{border-color:#d5a262;color:#d5a262}
 #svc{margin-top:14px;background:#1d1f1c;border-radius:8px;padding:12px 18px;display:none}
 #svc.open{display:block}
-#svc h2{margin:4px 0 10px;font-size:15px;letter-spacing:1px;color:#d5a262}
+#svc h2{float:left;margin:12px 18px 0 0;font-size:15px;letter-spacing:1px;color:#d5a262}
+.svc-head{overflow:hidden;margin-bottom:6px}
+.svc-head button{float:left;margin-right:10px;padding:0 18px;height:44px;font-size:15px;font-weight:bold;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
+.svc-head button.sel{border-color:#d5a262;color:#d5a262}
 .knobs{margin:0 -6px;font-size:0}
 .kn{display:inline-block;vertical-align:top;width:25%;padding:8px 6px;box-sizing:border-box;-webkit-box-sizing:border-box;text-align:center;font-size:14px;letter-spacing:1px;color:#9a9b94}
 .dial{position:relative;width:110px;height:110px;margin:8px auto 6px;border-radius:50%;background:#2e302d;border:3px solid #3a3d39;box-sizing:border-box;-webkit-box-sizing:border-box}
@@ -75,11 +78,11 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
     <input id="level" type="range" min="0" max="100" step="1" value="100"><span id="level-val">100%</span>
   </div>
   <div id="svc">
-    <h2>SERVICE · FREKUENSI PAD (Hz)</h2>
+    <div class="svc-head"><h2>SERVICE · PAD</h2><button id="m-hz" class="sel">FREKUENSI</button><button id="m-gain">GAIN</button></div>
     <div class="knobs" id="knobs"></div>
     <div class="svc-actions"><button id="svc-save">SIMPAN</button><button id="svc-cancel">BATAL</button><span id="svc-msg"></span></div>
   </div>
-  <p class="foot">Tahan pad untuk bunyi, lepas untuk berhenti. Sequence 3 detik per pad. Preset sama dengan <a href="../">panel lengkap</a>.</p>
+  <p class="foot">Tahan pad untuk bunyi, lepas untuk berhenti. Sequence 3 detik per pad. <span id="src"></span> · <a href="../">Panel lengkap</a></p>
 </div>
 <script>
 (function(){
@@ -98,16 +101,31 @@ function valid(p){
     &&typeof p.foldPct==='number'&&p.foldPct>=0&&p.foldPct<=100
     &&/^(sine|sawtooth|triangle)$/.test(p.wave)&&/^(odd|even|both)$/.test(p.harmonics);
 }
+// Preset file (v4) -> 8 slots, or null when invalid.
+function presetsFrom(o){
+  if(!o||o.schema!=='chladni-08'||!o.presets||o.presets.length!==8)return null;
+  var out=[],i;
+  for(i=0;i<8;i++){if(o.presets[i]!==null&&!valid(o.presets[i]))return null;out.push(o.presets[i]);}
+  return out;
+}
+function presetFile(){return {schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets};}
+// iPad copy: shown instantly and used offline; the server copy (D1) replaces it once loaded.
 function loadPresets(){
-  try{
-    var o=JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if(o&&o.schema==='chladni-08'&&o.presets&&o.presets.length===8){
-      var out=[],i;
-      for(i=0;i<8;i++){if(o.presets[i]!==null&&!valid(o.presets[i]))return EXAMPLE;out.push(o.presets[i]);}
-      return out;
-    }
-  }catch(e){}
+  try{return presetsFrom(JSON.parse(localStorage.getItem(STORAGE_KEY)))||EXAMPLE;}catch(e){}
   return EXAMPLE;
+}
+function cacheLocal(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(presetFile()));return true;}catch(e){return false;}}
+// Safari 9 has no fetch(): plain XHR.
+function api(method,body,done){
+  var x=new XMLHttpRequest();
+  x.open(method,'/api/presets',true);
+  if(body)x.setRequestHeader('Content-Type','application/json');
+  x.onreadystatechange=function(){
+    if(x.readyState!==4)return;
+    var data=null;try{data=JSON.parse(x.responseText);}catch(e){}
+    done(x.status,data);
+  };
+  x.send(body?JSON.stringify(body):null);
 }
 function loadRange(){
   try{var s=JSON.parse(localStorage.getItem(CONFIG_KEY));if(s&&s.minHz>=20&&s.maxHz<=4000&&s.minHz<s.maxHz)return s;}catch(e){}
@@ -299,18 +317,21 @@ document.addEventListener('keyup',function(e){
 },false);
 window.addEventListener('pagehide',function(){stopSeq();release();},false);
 
-// SERVICE: one knob per pad. Drag up/down (4 px per step); tap the knob to cycle the step
-// 10 / 1 / 0.1 Hz. Changes apply live (hold a pad to hear it), SIMPAN stores them in the full
-// panel's preset format (v4) keeping wave/fold/level; BATAL or closing SERVICE reverts.
-var STEPS=[10,1,.1],PX_PER_STEP=4,MIN_HZ=20,MAX_HZ=4000,DEFAULT_HZ=440;
-var knobs=[],backup=null,dirty=false;
+// SERVICE: one knob per pad. Mode FREKUENSI: drag up/down (4 px per step), tap the knob to cycle
+// the step 10 / 1 / 0.1 Hz. Mode GAIN: 1% per step. Changes apply live (hold a pad to hear it).
+// SIMPAN stores the presets (full panel v4 format, wave/fold kept) on the server (D1) and on this
+// iPad; BATAL or closing SERVICE reverts.
+var STEPS=[10,1,.1],PX_PER_STEP=4,MIN_HZ=20,MAX_HZ=4000,DEFAULT_HZ=440,DEFAULT_LEVEL=35;
+var knobs=[],backup=null,dirty=false,knobMode='hz';
 function clone(list){var out=[],i,p;for(i=0;i<8;i++){p=list[i];out.push(p?{frequencyHz:p.frequencyHz,levelPct:p.levelPct,wave:p.wave,foldPct:p.foldPct,harmonics:p.harmonics}:null);}return out;}
 function fmtHz(hz){return (Math.round(hz*10)/10).toFixed(1);}
+function syncKnobs(){for(var i=0;i<8;i++){if(presets[i]){knobs[i].hz=presets[i].frequencyHz;knobs[i].lvl=presets[i].levelPct;}drawKnob(i);}}
 function drawKnob(i){
-  var k=knobs[i],p=presets[i],hz=p?p.frequencyHz:k.hz;
-  var deg=-135+270*Math.log(hz/MIN_HZ)/Math.log(MAX_HZ/MIN_HZ);
+  var k=knobs[i],p=presets[i],hz=p?p.frequencyHz:k.hz,lvl=p?p.levelPct:k.lvl;
+  var deg=knobMode==='gain'?-135+270*lvl/100:-135+270*Math.log(hz/MIN_HZ)/Math.log(MAX_HZ/MIN_HZ);
   k.needle.style.webkitTransform='rotate('+deg+'deg)';k.needle.style.transform='rotate('+deg+'deg)';
-  k.value.innerHTML=fmtHz(hz)+' Hz';k.step.innerHTML='LANGKAH '+STEPS[k.s]+' Hz';
+  if(knobMode==='gain'){k.value.innerHTML='GAIN '+lvl+'%';k.step.innerHTML=fmtHz(hz)+' Hz';}
+  else{k.value.innerHTML=fmtHz(hz)+' Hz';k.step.innerHTML='GAIN '+lvl+'% · LANGKAH '+STEPS[k.s]+' Hz';}
   k.el.className='kn'+(p?'':' off');k.on.innerHTML=p?'AKTIF':'KOSONG';
 }
 function setHz(i,hz){
@@ -323,11 +344,20 @@ function setHz(i,hz){
   }
   markDirty();drawKnob(i);labelPads();render();
 }
+function setGain(i,lvl){
+  lvl=Math.max(0,Math.min(100,Math.round(lvl)));
+  knobs[i].lvl=lvl;
+  if(presets[i]){
+    presets[i].levelPct=lvl;
+    if(voice&&voice.pad===i){var t=ctx.currentTime;voice.g.gain.cancelScheduledValues(t);voice.g.gain.setValueAtTime(lvl/100*master*.9,t);}
+  }
+  markDirty();drawKnob(i);
+}
 function toggleEmpty(i){
   if(presets[i]){if(activePad===i)release();presets[i]=null;}
   else{
     var b=backup&&backup[i];
-    presets[i]={frequencyHz:knobs[i].hz,levelPct:b?b.levelPct:35,wave:b?b.wave:'sine',foldPct:b?b.foldPct:0,harmonics:b?b.harmonics:'odd'};
+    presets[i]={frequencyHz:knobs[i].hz,levelPct:knobs[i].lvl,wave:b?b.wave:'sine',foldPct:b?b.foldPct:0,harmonics:b?b.harmonics:'odd'};
   }
   if(ctx)buildWaves();
   markDirty();drawKnob(i);labelPads();render();
@@ -341,15 +371,16 @@ function markDirty(){dirty=true;$('svc-msg').innerHTML='BELUM DISIMPAN';}
     box.appendChild(el);
     var dial=el.getElementsByTagName('div')[0],k={el:el,dial:dial,needle:dial.getElementsByTagName('i')[0],
       value:el.getElementsByTagName('div')[1],step:el.getElementsByTagName('div')[2],on:el.getElementsByTagName('button')[0],
-      s:0,hz:presets[i]?presets[i].frequencyHz:DEFAULT_HZ};
+      s:0,hz:presets[i]?presets[i].frequencyHz:DEFAULT_HZ,lvl:presets[i]?presets[i].levelPct:DEFAULT_LEVEL};
     knobs.push(k);
     var drag=null;
-    function down(y,id){drag={y:y,id:id,start:presets[i]?presets[i].frequencyHz:k.hz,moved:false};dial.className='dial drag';}
+    function down(y,id){drag={y:y,id:id,mode:knobMode,start:knobMode==='gain'?(presets[i]?presets[i].levelPct:k.lvl):(presets[i]?presets[i].frequencyHz:k.hz),moved:false};dial.className='dial drag';}
     function move(y){
       if(!drag)return;var d=drag.y-y;if(Math.abs(d)>6)drag.moved=true;if(!drag.moved)return;
-      setHz(i,drag.start+Math.round(d/PX_PER_STEP)*STEPS[k.s]);
+      var steps=Math.round(d/PX_PER_STEP);
+      if(drag.mode==='gain')setGain(i,drag.start+steps);else setHz(i,drag.start+steps*STEPS[k.s]);
     }
-    function up(){if(!drag)return;if(!drag.moved){k.s=(k.s+1)%STEPS.length;drawKnob(i);}drag=null;dial.className='dial';}
+    function up(){if(!drag)return;if(!drag.moved&&drag.mode==='hz'){k.s=(k.s+1)%STEPS.length;drawKnob(i);}drag=null;dial.className='dial';}
     function touchOf(e){if(!drag)return null;for(var n=0;n<e.changedTouches.length;n++)if(e.changedTouches[n].identifier===drag.id)return e.changedTouches[n];return null;}
     dial.addEventListener('touchstart',function(e){if(e.cancelable)e.preventDefault();if(!drag)down(e.changedTouches[0].clientY,e.changedTouches[0].identifier);},false);
     dial.addEventListener('touchmove',function(e){if(e.cancelable)e.preventDefault();var t=touchOf(e);if(t)move(t.clientY);},false);
@@ -363,26 +394,55 @@ function markDirty(){dirty=true;$('svc-msg').innerHTML='BELUM DISIMPAN';}
     k.on.addEventListener('click',function(){if(touched){touched=false;return;}toggleEmpty(i);},false);
   })(i);
 })();
+function setMode(m){knobMode=m;$('m-hz').className=m==='hz'?'sel':'';$('m-gain').className=m==='gain'?'sel':'';for(var i=0;i<8;i++)drawKnob(i);}
 function openSvc(open){
   stopSeq();release();
   if(open){
-    backup=clone(presets);dirty=false;
-    for(var i=0;i<8;i++){if(presets[i])knobs[i].hz=presets[i].frequencyHz;drawKnob(i);}
-    $('svc-msg').innerHTML='Tarik knob atas/bawah · tap knob = ganti langkah · tahan pad untuk dengar';
+    backup=clone(presets);dirty=false;syncKnobs();
+    $('svc-msg').innerHTML='Tarik knob atas/bawah · tap knob = ganti langkah Hz · tahan pad untuk dengar';
   }else if(backup&&dirty){
     presets=backup;if(ctx)buildWaves();labelPads();
   }
   if(!open){backup=null;dirty=false;}
   $('svc').className=open?'open':'';$('svc-toggle').className=open?'on':'';render();
 }
+var saving=false;
 function saveSvc(){
-  backup=clone(presets);dirty=false;
-  try{localStorage.setItem(STORAGE_KEY,JSON.stringify({schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets}));$('svc-msg').innerHTML='TERSIMPAN';}
-  catch(e){$('svc-msg').innerHTML='TERSIMPAN SEMENTARA (storage penuh/privat)';}
+  if(saving)return;
+  var local=cacheLocal();
+  backup=clone(presets);dirty=false;saving=true;
+  $('svc-msg').innerHTML='MENYIMPAN…';
+  api('PUT',presetFile(),function(status,data){
+    saving=false;
+    if(status===200){$('svc-msg').innerHTML='TERSIMPAN DI SERVER';showSource(data&&data.updatedAt);return;}
+    var why=status===429?'terlalu sering, tunggu 1 menit':status===0?'offline':'kode '+status;
+    $('svc-msg').innerHTML='GAGAL KE SERVER ('+why+')'+(local?' · TERSIMPAN DI IPAD INI':'');
+    dirty=true;
+  });
 }
 tap('svc-toggle',function(){openSvc($('svc').className!=='open');});
 tap('svc-save',saveSvc);
 tap('svc-cancel',function(){openSvc(false);});
+tap('m-hz',function(){setMode('hz');});
+tap('m-gain',function(){setMode('gain');});
+
+function showSource(updatedAt){
+  var d=updatedAt?new Date(updatedAt):null;
+  $('src').innerHTML=d&&!isNaN(d.getTime())?'Preset dari server, disimpan '+d.toLocaleString():'Preset dari server';
+}
+// Server presets replace the iPad copy unless the operator is mid-edit.
+$('src').innerHTML='Memuat preset dari server…';
+api('GET',null,function(status,data){
+  if(status===200){
+    var s=presetsFrom(data);
+    if(!s){$('src').innerHTML='Preset server tidak valid · memakai preset iPad';return;}
+    if(dirty){$('src').innerHTML='Preset server dilewati (sedang diedit)';return;}
+    presets=s;cacheLocal();if(ctx)buildWaves();labelPads();render();
+    if(backup)backup=clone(presets);
+    syncKnobs();showSource(data.updatedAt);
+  }else if(status===404)$('src').innerHTML='Belum ada preset di server · tekan SIMPAN di SERVICE';
+  else $('src').innerHTML='Server tidak terjangkau · memakai preset iPad';
+});
 render();
 })();
 </script>
