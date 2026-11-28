@@ -41,10 +41,17 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
 #svc{margin-top:14px;background:#1d1f1c;border-radius:8px;padding:12px 18px;display:none}
 #svc.open{display:block}
 #svc h2{margin:4px 0 10px;font-size:15px;letter-spacing:1px;color:#d5a262}
-.fields{margin:0 -6px;font-size:0}
-.field{display:inline-block;vertical-align:top;width:25%;padding:6px;box-sizing:border-box;-webkit-box-sizing:border-box;font-size:15px;color:#9a9b94}
-.field input{display:block;width:100%;box-sizing:border-box;-webkit-box-sizing:border-box;margin-top:4px;height:48px;padding:0 10px;font-size:22px;font-family:Menlo,Courier,monospace;border-radius:6px;border:2px solid #3a3d39;background:#2e302d;color:#edede8;-webkit-appearance:none}
-.field input.bad{border-color:#e6a0b4}
+.knobs{margin:0 -6px;font-size:0}
+.kn{display:inline-block;vertical-align:top;width:25%;padding:8px 6px;box-sizing:border-box;-webkit-box-sizing:border-box;text-align:center;font-size:14px;letter-spacing:1px;color:#9a9b94}
+.dial{position:relative;width:110px;height:110px;margin:8px auto 6px;border-radius:50%;background:#2e302d;border:3px solid #3a3d39;box-sizing:border-box;-webkit-box-sizing:border-box}
+.dial.drag{border-color:#d5a262}
+.dial i{position:absolute;left:0;top:0;width:100%;height:100%}
+.dial i:after{content:'';position:absolute;left:50%;top:8px;width:4px;margin-left:-2px;height:26px;border-radius:2px;background:#d5a262}
+.kv{font-family:Menlo,Courier,monospace;font-size:20px;color:#edede8;letter-spacing:0}
+.ks{font-size:12px;margin-top:2px}
+.kon{margin-top:8px;height:40px;padding:0 16px;font-size:14px;font-weight:bold;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
+.kn.off .dial{opacity:.35}
+.kn.off .kv,.kn.off .kon{color:#6b6d67}
 .svc-actions{overflow:hidden;margin-top:10px}
 .svc-actions button{float:left;margin-right:10px;padding:0 22px;height:48px;font-size:16px;font-weight:bold;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
 #svc-save{background:#d5a262;color:#2e302d;border-color:#d5a262}
@@ -69,8 +76,8 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
   </div>
   <div id="svc">
     <h2>SERVICE · FREKUENSI PAD (Hz)</h2>
-    <div class="fields" id="fields"></div>
-    <div class="svc-actions"><button id="svc-save">SIMPAN</button><button id="svc-cancel">BATAL</button><span id="svc-msg">20–4000 Hz · kosongkan = pad kosong</span></div>
+    <div class="knobs" id="knobs"></div>
+    <div class="svc-actions"><button id="svc-save">SIMPAN</button><button id="svc-cancel">BATAL</button><span id="svc-msg"></span></div>
   </div>
   <p class="foot">Tahan pad untuk bunyi, lepas untuk berhenti. Sequence 3 detik per pad. Preset sama dengan <a href="../">panel lengkap</a>.</p>
 </div>
@@ -212,17 +219,22 @@ function stopSeq(){if(!seq.on)return;seq.on=false;clearTimeout(seq.timer);seq.ti
 
 // UI
 var padEls=[];
-function buildPads(){
-  var box=$('pads'),i,el,p;
-  box.innerHTML='';padEls=[];
+(function buildPads(){
+  var box=$('pads'),i,el;
   for(i=0;i<8;i++){
-    p=presets[i];el=document.createElement('div');
-    el.className='pad'+(i%2?' alt':'')+(playable(i)?'':' empty');
-    el.innerHTML='<div><b>'+(i+1)+'</b><i>'+(p?p.frequencyHz+' Hz':'KOSONG')+(p&&!playable(i)?' · LUAR BATAS':'')+'</i></div>';
+    el=document.createElement('div');el.innerHTML='<div><b>'+(i+1)+'</b><i></i></div>';
     el.setAttribute('data-i',i);box.appendChild(el);padEls.push(el);
   }
+})();
+// Update labels in place: replacing a pad element under a held finger would lose its touchend.
+function labelPads(){
+  for(var i=0;i<8;i++){
+    var p=presets[i];
+    padEls[i].className='pad'+(i%2?' alt':'')+(playable(i)?'':' empty')+(activePad===i?' active':'');
+    padEls[i].getElementsByTagName('i')[0].innerHTML=(p?p.frequencyHz+' Hz':'KOSONG')+(p&&!playable(i)?' · LUAR BATAS':'');
+  }
 }
-buildPads();
+labelPads();
 function render(silentStep){
   var i;
   for(i=0;i<8;i++){
@@ -240,17 +252,25 @@ function padIndex(target){
   while(target&&target!==document){if(target.getAttribute&&target.getAttribute('data-i')!==null)return +target.getAttribute('data-i');target=target.parentNode;}
   return null;
 }
+// Track the finger holding a pad, so lifting another finger (e.g. from a knob) does not release it.
+var padTouch=null;
 function onDown(e){
   var i=padIndex(e.target);if(i===null)return;
   if(e.cancelable)e.preventDefault();
+  if(e.changedTouches){if(padTouch!==null)return;padTouch=e.changedTouches[0].identifier;}
   stopSeq();press(i);
 }
 function onUp(){if(!seq.on)release();}
+function onTouchEnd(e){
+  unlock();
+  if(padTouch===null)return;
+  for(var k=0;k<e.changedTouches.length;k++)if(e.changedTouches[k].identifier===padTouch){padTouch=null;onUp();return;}
+}
 var pads=$('pads');
 pads.addEventListener('touchstart',onDown,false);
 pads.addEventListener('mousedown',onDown,false);
-document.addEventListener('touchend',function(){unlock();onUp();},false);
-document.addEventListener('touchcancel',onUp,false);
+document.addEventListener('touchend',onTouchEnd,false);
+document.addEventListener('touchcancel',onTouchEnd,false);
 document.addEventListener('mouseup',onUp,false);
 
 function tap(id,fn){
@@ -271,7 +291,7 @@ $('level').addEventListener('change',setLevel,false);
 var keyDown=null;
 document.addEventListener('keydown',function(e){
   var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
-  if(n===null||keyDown!==null||e.target.tagName==='INPUT')return;keyDown=n;stopSeq();press(n);
+  if(n===null||keyDown!==null)return;keyDown=n;stopSeq();press(n);
 },false);
 document.addEventListener('keyup',function(e){
   var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
@@ -279,40 +299,84 @@ document.addEventListener('keyup',function(e){
 },false);
 window.addEventListener('pagehide',function(){stopSeq();release();},false);
 
-// SERVICE: edit pad frequencies. Saves in the full panel's preset format (v4), keeping each
-// pad's wave/fold/level; a new pad gets the full panel's defaults (sine, level 35%, no fold).
-var inputs=[];
-(function buildFields(){
-  var box=$('fields'),i,el;
-  for(i=0;i<8;i++){
-    el=document.createElement('label');el.className='field';
-    el.innerHTML='PAD '+(i+1)+'<input type="number" min="20" max="4000" step="0.1">';
-    box.appendChild(el);inputs.push(el.getElementsByTagName('input')[0]);
+// SERVICE: one knob per pad. Drag up/down (4 px per step); tap the knob to cycle the step
+// 10 / 1 / 0.1 Hz. Changes apply live (hold a pad to hear it), SIMPAN stores them in the full
+// panel's preset format (v4) keeping wave/fold/level; BATAL or closing SERVICE reverts.
+var STEPS=[10,1,.1],PX_PER_STEP=4,MIN_HZ=20,MAX_HZ=4000,DEFAULT_HZ=440;
+var knobs=[],backup=null,dirty=false;
+function clone(list){var out=[],i,p;for(i=0;i<8;i++){p=list[i];out.push(p?{frequencyHz:p.frequencyHz,levelPct:p.levelPct,wave:p.wave,foldPct:p.foldPct,harmonics:p.harmonics}:null);}return out;}
+function fmtHz(hz){return (Math.round(hz*10)/10).toFixed(1);}
+function drawKnob(i){
+  var k=knobs[i],p=presets[i],hz=p?p.frequencyHz:k.hz;
+  var deg=-135+270*Math.log(hz/MIN_HZ)/Math.log(MAX_HZ/MIN_HZ);
+  k.needle.style.webkitTransform='rotate('+deg+'deg)';k.needle.style.transform='rotate('+deg+'deg)';
+  k.value.innerHTML=fmtHz(hz)+' Hz';k.step.innerHTML='LANGKAH '+STEPS[k.s]+' Hz';
+  k.el.className='kn'+(p?'':' off');k.on.innerHTML=p?'AKTIF':'KOSONG';
+}
+function setHz(i,hz){
+  hz=Math.max(MIN_HZ,Math.min(MAX_HZ,Math.round(hz*10)/10));
+  knobs[i].hz=hz;
+  if(presets[i]){
+    presets[i].frequencyHz=hz;
+    if(voice&&voice.pad===i)voice.o.frequency.setValueAtTime(hz,ctx.currentTime);
+    if(activePad===i&&!playable(i))release();
   }
+  markDirty();drawKnob(i);labelPads();render();
+}
+function toggleEmpty(i){
+  if(presets[i]){if(activePad===i)release();presets[i]=null;}
+  else{
+    var b=backup&&backup[i];
+    presets[i]={frequencyHz:knobs[i].hz,levelPct:b?b.levelPct:35,wave:b?b.wave:'sine',foldPct:b?b.foldPct:0,harmonics:b?b.harmonics:'odd'};
+  }
+  if(ctx)buildWaves();
+  markDirty();drawKnob(i);labelPads();render();
+}
+function markDirty(){dirty=true;$('svc-msg').innerHTML='BELUM DISIMPAN';}
+(function buildKnobs(){
+  var box=$('knobs'),i;
+  for(i=0;i<8;i++)(function(i){
+    var el=document.createElement('div');
+    el.innerHTML='PAD '+(i+1)+'<div class="dial"><i></i></div><div class="kv"></div><div class="ks"></div><button class="kon"></button>';
+    box.appendChild(el);
+    var dial=el.getElementsByTagName('div')[0],k={el:el,dial:dial,needle:dial.getElementsByTagName('i')[0],
+      value:el.getElementsByTagName('div')[1],step:el.getElementsByTagName('div')[2],on:el.getElementsByTagName('button')[0],
+      s:0,hz:presets[i]?presets[i].frequencyHz:DEFAULT_HZ};
+    knobs.push(k);
+    var drag=null;
+    function down(y,id){drag={y:y,id:id,start:presets[i]?presets[i].frequencyHz:k.hz,moved:false};dial.className='dial drag';}
+    function move(y){
+      if(!drag)return;var d=drag.y-y;if(Math.abs(d)>6)drag.moved=true;if(!drag.moved)return;
+      setHz(i,drag.start+Math.round(d/PX_PER_STEP)*STEPS[k.s]);
+    }
+    function up(){if(!drag)return;if(!drag.moved){k.s=(k.s+1)%STEPS.length;drawKnob(i);}drag=null;dial.className='dial';}
+    function touchOf(e){if(!drag)return null;for(var n=0;n<e.changedTouches.length;n++)if(e.changedTouches[n].identifier===drag.id)return e.changedTouches[n];return null;}
+    dial.addEventListener('touchstart',function(e){if(e.cancelable)e.preventDefault();if(!drag)down(e.changedTouches[0].clientY,e.changedTouches[0].identifier);},false);
+    dial.addEventListener('touchmove',function(e){if(e.cancelable)e.preventDefault();var t=touchOf(e);if(t)move(t.clientY);},false);
+    dial.addEventListener('touchend',function(e){if(touchOf(e))up();},false);
+    dial.addEventListener('touchcancel',function(e){if(touchOf(e)){drag.moved=true;up();}},false);
+    dial.addEventListener('mousedown',function(e){e.preventDefault();down(e.clientY,'mouse');},false);
+    document.addEventListener('mousemove',function(e){if(drag&&drag.id==='mouse')move(e.clientY);},false);
+    document.addEventListener('mouseup',function(){if(drag&&drag.id==='mouse')up();},false);
+    var touched=false;
+    k.on.addEventListener('touchend',function(e){if(e.cancelable)e.preventDefault();touched=true;toggleEmpty(i);},false);
+    k.on.addEventListener('click',function(){if(touched){touched=false;return;}toggleEmpty(i);},false);
+  })(i);
 })();
-function fillFields(){for(var i=0;i<8;i++){inputs[i].value=presets[i]?presets[i].frequencyHz:'';inputs[i].className='';}}
 function openSvc(open){
   stopSeq();release();
-  $('svc').className=open?'open':'';$('svc-toggle').className=open?'on':'';
-  if(open){fillFields();$('svc-msg').innerHTML='20–4000 Hz · kosongkan = pad kosong';}
+  if(open){
+    backup=clone(presets);dirty=false;
+    for(var i=0;i<8;i++){if(presets[i])knobs[i].hz=presets[i].frequencyHz;drawKnob(i);}
+    $('svc-msg').innerHTML='Tarik knob atas/bawah · tap knob = ganti langkah · tahan pad untuk dengar';
+  }else if(backup&&dirty){
+    presets=backup;if(ctx)buildWaves();labelPads();
+  }
+  if(!open){backup=null;dirty=false;}
+  $('svc').className=open?'open':'';$('svc-toggle').className=open?'on':'';render();
 }
 function saveSvc(){
-  var next=[],i,v,hz,bad=false;
-  for(i=0;i<8;i++){
-    v=inputs[i].value.replace(',','.').replace(/^\s+|\s+$/g,'');
-    inputs[i].className='';
-    // A number field reports unparsable text (e.g. a comma decimal) as '' plus badInput: not an empty pad.
-    if(inputs[i].validity&&inputs[i].validity.badInput){inputs[i].className='bad';bad=true;continue;}
-    if(v===''){next.push(null);continue;}
-    hz=Math.round(parseFloat(v)*10)/10;
-    if(!/^\d+(\.\d+)?$/.test(v)||!(hz>=20&&hz<=4000)){inputs[i].className='bad';bad=true;continue;}
-    var p=presets[i]||{levelPct:35,wave:'sine',foldPct:0,harmonics:'odd'};
-    next.push({frequencyHz:hz,levelPct:p.levelPct,wave:p.wave,foldPct:p.foldPct,harmonics:p.harmonics});
-  }
-  if(bad){$('svc-msg').innerHTML='Hz harus 20–4000';return;}
-  presets=next;
-  if(ctx)buildWaves();
-  buildPads();render();
+  backup=clone(presets);dirty=false;
   try{localStorage.setItem(STORAGE_KEY,JSON.stringify({schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets}));$('svc-msg').innerHTML='TERSIMPAN';}
   catch(e){$('svc-msg').innerHTML='TERSIMPAN SEMENTARA (storage penuh/privat)';}
 }
