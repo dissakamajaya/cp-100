@@ -91,8 +91,8 @@ button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:poin
 var STORAGE_KEY='chladni-08-presets-v4',CONFIG_KEY='chladni-08-setup-v1',STEP_MS=3000;
 var EXAMPLE=[
   {frequencyHz:128.5,levelPct:35,wave:'sine',foldPct:0,harmonics:'odd'},
-  {frequencyHz:196,levelPct:35,wave:'sine',foldPct:0,harmonics:'odd'},
-  {frequencyHz:256,levelPct:30,wave:'sine',foldPct:0,harmonics:'odd'},
+  {frequencyHz:196,levelPct:35,wave:'triangle',foldPct:18,harmonics:'odd'},
+  {frequencyHz:256,levelPct:30,wave:'sawtooth',foldPct:32,harmonics:'both'},
   {frequencyHz:384,levelPct:40,wave:'sine',foldPct:0,harmonics:'odd'},null,null,null,null];
 
 function valid(p){
@@ -101,13 +101,11 @@ function valid(p){
     &&typeof p.foldPct==='number'&&p.foldPct>=0&&p.foldPct<=100
     &&/^(sine|sawtooth|triangle)$/.test(p.wave)&&/^(odd|even|both)$/.test(p.harmonics);
 }
-// Every pad plays a pure sine: older presets are normalised (wave sine, no fold), so SIMPAN stores sine too.
-function toSine(p){return p===null?null:{frequencyHz:p.frequencyHz,levelPct:p.levelPct,wave:'sine',foldPct:0,harmonics:'odd'};}
-// Preset file (v4) -> 8 sine slots, or null when invalid.
+// Preset file (v4) -> 8 slots, or null when invalid.
 function presetsFrom(o){
   if(!o||o.schema!=='chladni-08'||!o.presets||o.presets.length!==8)return null;
   var out=[],i;
-  for(i=0;i<8;i++){if(o.presets[i]!==null&&!valid(o.presets[i]))return null;out.push(toSine(o.presets[i]));}
+  for(i=0;i<8;i++){if(o.presets[i]!==null&&!valid(o.presets[i]))return null;out.push(o.presets[i]);}
   return out;
 }
 function presetFile(){return {schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets};}
@@ -136,7 +134,26 @@ function loadRange(){
 var presets=loadPresets(),range=loadRange();
 function playable(i){var p=presets[i];return !!p&&p.frequencyHz>=range.minHz&&p.frequencyHz<=range.maxHz;}
 
-var ctx=null,voice=null,activePad=null,audioOn=false,master=1;
+// Same waveform math as dsp.js (oscillator + parity fold), turned into a PeriodicWave per pad.
+function osc(t,w){if(w==='sawtooth')return 2*t-1;if(w==='triangle')return 1-4*Math.abs(t-.5);return Math.sin(2*Math.PI*t);}
+function reflect(x){var w=((x+1)%4+4)%4;return w<=2?w-1:3-w;}
+function fold(x,pct,h){
+  if(pct<=0)return x;
+  var a=pct/100,d=x*(1+8*a),b=.55*a,odd=reflect(d),even=(reflect(d+b)+reflect(-d+b))*.5;
+  return h==='even'?x+even:h==='both'?odd+even:odd;
+}
+function periodicWave(ctx,p){
+  var N=512,H=64,s=[],i,k,re=new Float32Array(H+1),im=new Float32Array(H+1);
+  for(i=0;i<N;i++)s.push(fold(osc(i/N,p.wave),p.foldPct,p.harmonics));
+  for(k=1;k<=H;k++){
+    var c=0,si=0;
+    for(i=0;i<N;i++){var ph=2*Math.PI*k*i/N;c+=s[i]*Math.cos(ph);si+=s[i]*Math.sin(ph);}
+    re[k]=2*c/N;im[k]=2*si/N;
+  }
+  return ctx.createPeriodicWave(re,im);
+}
+
+var ctx=null,waves=[],voice=null,activePad=null,audioOn=false,master=1;
 var $=function(id){return document.getElementById(id);};
 
 // Show script errors on screen: the only way to see what breaks on an iPad 2.
@@ -144,6 +161,13 @@ window.onerror=function(msg,src,line){var s=document.getElementById('status');if
 function gainNode(){return ctx.createGain?ctx.createGain():ctx.createGainNode();}
 function play(node,t){if(node.start)node.start(t);else node.noteOn(t);}
 function halt(node,t){try{if(node.stop)node.stop(t);else node.noteOff(t);}catch(e){}}
+function buildWaves(){
+  waves=[];
+  for(var i=0;i<8;i++){
+    // Safari 9 may lack PeriodicWave; null falls back to a plain sine in startVoice.
+    try{waves.push(presets[i]&&ctx.createPeriodicWave?periodicWave(ctx,presets[i]):null);}catch(e){waves.push(null);}
+  }
+}
 // iOS 9 unlocks Web Audio only inside touchend/click, not touchstart: play a silent buffer there.
 var unlocked=false;
 function unlock(){
@@ -155,7 +179,7 @@ function unlock(){
 function enableAudio(){
   var C=window.AudioContext||window.webkitAudioContext;
   if(!C){$('status').innerHTML='BROWSER TANPA AUDIO';return;}
-  if(!ctx)ctx=new C();
+  if(!ctx){ctx=new C();buildWaves();}
   unlock();
   // Short test beep so the operator hears that output works.
   var t=ctx.currentTime,o=ctx.createOscillator(),g=gainNode();
@@ -169,7 +193,7 @@ function disableAudio(){stopSeq();release();audioOn=false;render();}
 function startVoice(i){
   stopVoice();
   var p=presets[i],t=ctx.currentTime,o=ctx.createOscillator(),g=gainNode(),lvl=p.levelPct/100*master*.9;
-  o.type=typeof o.SINE==='number'?o.SINE:'sine';
+  if(waves[i]&&o.setPeriodicWave)o.setPeriodicWave(waves[i]);else o.type=typeof o.SINE==='number'?o.SINE:'sine';
   o.frequency.value=p.frequencyHz;
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(lvl,t+.02);
   o.connect(g);g.connect(ctx.destination);
@@ -295,7 +319,7 @@ window.addEventListener('pagehide',function(){stopSeq();release();},false);
 
 // SERVICE: one knob per pad. Mode FREKUENSI: drag up/down (4 px per step), tap the knob to cycle
 // the step 10 / 1 / 0.1 Hz. Mode GAIN: 1% per step. Changes apply live (hold a pad to hear it).
-// SIMPAN stores the presets (full panel v4 format, all sine) on the server (D1) and on this
+// SIMPAN stores the presets (full panel v4 format, wave/fold kept) on the server (D1) and on this
 // iPad; BATAL or closing SERVICE reverts.
 var STEPS=[10,1,.1],PX_PER_STEP=4,MIN_HZ=20,MAX_HZ=4000,DEFAULT_HZ=440,DEFAULT_LEVEL=35;
 var knobs=[],backup=null,dirty=false,knobMode='hz';
@@ -332,8 +356,10 @@ function setGain(i,lvl){
 function toggleEmpty(i){
   if(presets[i]){if(activePad===i)release();presets[i]=null;}
   else{
-    presets[i]={frequencyHz:knobs[i].hz,levelPct:knobs[i].lvl,wave:'sine',foldPct:0,harmonics:'odd'};
+    var b=backup&&backup[i];
+    presets[i]={frequencyHz:knobs[i].hz,levelPct:knobs[i].lvl,wave:b?b.wave:'sine',foldPct:b?b.foldPct:0,harmonics:b?b.harmonics:'odd'};
   }
+  if(ctx)buildWaves();
   markDirty();drawKnob(i);labelPads();render();
 }
 function markDirty(){dirty=true;$('svc-msg').innerHTML='BELUM DISIMPAN';}
@@ -375,7 +401,7 @@ function openSvc(open){
     backup=clone(presets);dirty=false;syncKnobs();
     $('svc-msg').innerHTML='Tarik knob atas/bawah · tap knob = ganti langkah Hz · tahan pad untuk dengar';
   }else if(backup&&dirty){
-    presets=backup;labelPads();
+    presets=backup;if(ctx)buildWaves();labelPads();
   }
   if(!open){backup=null;dirty=false;}
   $('svc').className=open?'open':'';$('svc-toggle').className=open?'on':'';render();
@@ -411,7 +437,7 @@ api('GET',null,function(status,data){
     var s=presetsFrom(data);
     if(!s){$('src').innerHTML='Preset server tidak valid · memakai preset iPad';return;}
     if(dirty){$('src').innerHTML='Preset server dilewati (sedang diedit)';return;}
-    presets=s;cacheLocal();labelPads();render();
+    presets=s;cacheLocal();if(ctx)buildWaves();labelPads();render();
     if(backup)backup=clone(presets);
     syncKnobs();showSource(data.updatedAt);
   }else if(status===404)$('src').innerHTML='Belum ada preset di server · tekan SIMPAN di SERVICE';
