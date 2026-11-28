@@ -131,35 +131,55 @@ function periodicWave(ctx,p){
 var ctx=null,waves=[],voice=null,activePad=null,audioOn=false,master=1;
 var $=function(id){return document.getElementById(id);};
 
+// Show script errors on screen: the only way to see what breaks on an iPad 2.
+window.onerror=function(msg,src,line){var s=document.getElementById('status');if(s)s.innerHTML='ERROR: '+msg+' ('+line+')';};
+function gainNode(){return ctx.createGain?ctx.createGain():ctx.createGainNode();}
+function play(node,t){if(node.start)node.start(t);else node.noteOn(t);}
+function halt(node,t){try{if(node.stop)node.stop(t);else node.noteOff(t);}catch(e){}}
+function buildWaves(){
+  waves=[];
+  for(var i=0;i<8;i++){
+    // Safari 9 may lack PeriodicWave; null falls back to a plain sine in startVoice.
+    try{waves.push(presets[i]&&ctx.createPeriodicWave?periodicWave(ctx,presets[i]):null);}catch(e){waves.push(null);}
+  }
+}
+// iOS 9 unlocks Web Audio only inside touchend/click, not touchstart: play a silent buffer there.
+var unlocked=false;
+function unlock(){
+  if(!ctx||unlocked)return;
+  var b=ctx.createBufferSource();b.buffer=ctx.createBuffer(1,1,22050);b.connect(ctx.destination);play(b,0);
+  if(ctx.resume)ctx.resume();
+  unlocked=true;
+}
 function enableAudio(){
   var C=window.AudioContext||window.webkitAudioContext;
   if(!C){$('status').innerHTML='BROWSER TANPA AUDIO';return;}
-  if(!ctx){
-    ctx=new C();
-    for(var i=0;i<8;i++)waves.push(presets[i]?periodicWave(ctx,presets[i]):null);
-  }
-  // iOS unlock: a silent buffer started inside the touch handler.
-  var b=ctx.createBufferSource();b.buffer=ctx.createBuffer(1,1,22050);b.connect(ctx.destination);
-  if(b.start)b.start(0);else b.noteOn(0);
-  if(ctx.resume)ctx.resume();
+  if(!ctx){ctx=new C();buildWaves();}
+  unlock();
+  // Short test beep so the operator hears that output works.
+  var t=ctx.currentTime,o=ctx.createOscillator(),g=gainNode();
+  o.type=typeof o.SINE==='number'?o.SINE:'sine';o.frequency.value=440;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.3,t+.02);g.gain.linearRampToValueAtTime(0,t+.2);
+  o.connect(g);g.connect(ctx.destination);play(o,t);halt(o,t+.25);
   audioOn=true;render();
 }
 function disableAudio(){stopSeq();release();audioOn=false;render();}
 
 function startVoice(i){
   stopVoice();
-  var p=presets[i],t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain(),lvl=p.levelPct/100*master*.9;
-  o.setPeriodicWave(waves[i]);o.frequency.value=p.frequencyHz;
+  var p=presets[i],t=ctx.currentTime,o=ctx.createOscillator(),g=gainNode(),lvl=p.levelPct/100*master*.9;
+  if(waves[i]&&o.setPeriodicWave)o.setPeriodicWave(waves[i]);else o.type=typeof o.SINE==='number'?o.SINE:'sine';
+  o.frequency.value=p.frequencyHz;
   g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(lvl,t+.02);
   o.connect(g);g.connect(ctx.destination);
-  if(o.start)o.start(t);else o.noteOn(t);
+  play(o,t);
   voice={o:o,g:g,pad:i};
 }
 function stopVoice(){
   if(!voice)return;
   var t=ctx.currentTime,v=voice;voice=null;
   v.g.gain.cancelScheduledValues(t);v.g.gain.setValueAtTime(v.g.gain.value,t);v.g.gain.linearRampToValueAtTime(0,t+.03);
-  try{if(v.o.stop)v.o.stop(t+.05);else v.o.noteOff(t+.05);}catch(e){}
+  halt(v.o,t+.05);
 }
 function press(i){
   if(activePad!==null||!playable(i))return;
@@ -229,7 +249,7 @@ function onUp(){if(!seq.on)release();}
 var pads=$('pads');
 pads.addEventListener('touchstart',onDown,false);
 pads.addEventListener('mousedown',onDown,false);
-document.addEventListener('touchend',onUp,false);
+document.addEventListener('touchend',function(){unlock();onUp();},false);
 document.addEventListener('touchcancel',onUp,false);
 document.addEventListener('mouseup',onUp,false);
 
@@ -291,7 +311,7 @@ function saveSvc(){
   }
   if(bad){$('svc-msg').innerHTML='Hz harus 20–4000';return;}
   presets=next;
-  if(ctx){waves=[];for(i=0;i<8;i++)waves.push(presets[i]?periodicWave(ctx,presets[i]):null);}
+  if(ctx)buildWaves();
   buildPads();render();
   try{localStorage.setItem(STORAGE_KEY,JSON.stringify({schema:'chladni-08',version:4,folding:'parity-fold-v2',presets:presets}));$('svc-msg').innerHTML='TERSIMPAN';}
   catch(e){$('svc-msg').innerHTML='TERSIMPAN SEMENTARA (storage penuh/privat)';}
