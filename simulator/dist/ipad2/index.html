@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#2e302d">
+<title>CP-100 — Panel iPad 2</title>
+<style>
+html,body{margin:0;padding:0;background:#2e302d;color:#edede8;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:rgba(0,0,0,0)}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+.top{overflow:hidden;margin-bottom:12px}
+h1{float:left;margin:6px 0 0;font-size:28px;letter-spacing:2px}
+h1 span{color:#d5a262}
+button{font-family:inherit;-webkit-appearance:none;border-radius:6px;cursor:pointer}
+#audio{float:right;min-width:200px;padding:14px 18px;font-size:17px;font-weight:bold;letter-spacing:1px;background:#d5a262;color:#2e302d;border:0}
+#audio.on{background:#3a3d39;color:#edede8;border:2px solid #d5a262}
+.readout{background:#1d1f1c;border-radius:8px;padding:14px 18px;margin-bottom:14px;overflow:hidden}
+#hz{float:left;font-size:44px;font-weight:bold;font-family:Menlo,Courier,monospace;color:#d5a262}
+#hz small{font-size:20px;color:#9a9b94}
+#status{float:right;margin-top:16px;font-size:15px;color:#9a9b94;letter-spacing:1px}
+.pads{margin:0 -6px;font-size:0}
+.pad{display:inline-block;vertical-align:top;width:25%;padding:6px;box-sizing:border-box;-webkit-box-sizing:border-box}
+.pad div{height:150px;border-radius:10px;background:#edede8;color:#2e302d;text-align:center;font-size:16px;border:3px solid #edede8}
+.pad b{display:block;padding-top:30px;font-size:40px}
+.pad i{display:block;font-style:normal;margin-top:6px;font-size:16px;color:#5c5e58}
+.pad.empty div{background:#3a3d39;border-color:#3a3d39;color:#6b6d67}
+.pad.empty i{color:#6b6d67}
+.pad.active div{background:#e6a0b4;border-color:#fff}
+.pad.active.alt div{background:#7cc7bd}
+.row{margin-top:14px;background:#1d1f1c;border-radius:8px;padding:12px 18px;overflow:hidden}
+.row label{float:left;font-size:15px;letter-spacing:1px;color:#9a9b94;line-height:48px;margin-right:14px}
+.row button{float:left;margin-right:10px;padding:0 18px;height:48px;font-size:16px;font-weight:bold;background:#3a3d39;color:#edede8;border:2px solid #3a3d39}
+.row button.sel{border-color:#d5a262;color:#d5a262}
+#play{float:right;margin-right:0;min-width:150px}
+#play.on{background:#d5a262;color:#2e302d;border-color:#d5a262}
+#level{float:left;width:50%;height:48px;margin:0 14px 0 0}
+#level-val{float:left;line-height:48px;font-size:18px;font-family:Menlo,Courier,monospace}
+.foot{margin-top:14px;font-size:13px;color:#6b6d67}
+.foot a{color:#9a9b94}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>CP-100 <span>/ PANEL</span></h1><button id="audio">NYALAKAN AUDIO</button></div>
+  <div class="readout"><div id="hz">—</div><div id="status">AUDIO MATI</div></div>
+  <div class="pads" id="pads"></div>
+  <div class="row">
+    <label>SEQUENCE</label>
+    <button id="ord" class="sel">1 → 8</button><button id="rnd">ACAK</button>
+    <button id="play">▶ PLAY</button>
+  </div>
+  <div class="row">
+    <label>LEVEL</label>
+    <input id="level" type="range" min="0" max="100" step="1" value="100"><span id="level-val">100%</span>
+  </div>
+  <p class="foot">Tahan pad untuk bunyi, lepas untuk berhenti. Sequence 3 detik per pad. Preset sama dengan <a href="../">panel lengkap</a>.</p>
+</div>
+<script>
+(function(){
+'use strict';
+// Plain ES5 for Safari 9 (iPad 2, iOS 9.3.5): no modules, let/const, arrows or template strings.
+var STORAGE_KEY='chladni-08-presets-v4',CONFIG_KEY='chladni-08-setup-v1',STEP_MS=3000;
+var EXAMPLE=[
+  {frequencyHz:128.5,levelPct:35,wave:'sine',foldPct:0,harmonics:'odd'},
+  {frequencyHz:196,levelPct:35,wave:'triangle',foldPct:18,harmonics:'odd'},
+  {frequencyHz:256,levelPct:30,wave:'sawtooth',foldPct:32,harmonics:'both'},
+  {frequencyHz:384,levelPct:40,wave:'sine',foldPct:58,harmonics:'both'},null,null,null,null];
+
+function valid(p){
+  return !!p&&typeof p.frequencyHz==='number'&&p.frequencyHz>=20&&p.frequencyHz<=4000
+    &&typeof p.levelPct==='number'&&p.levelPct>=0&&p.levelPct<=100
+    &&typeof p.foldPct==='number'&&p.foldPct>=0&&p.foldPct<=100
+    &&/^(sine|sawtooth|triangle)$/.test(p.wave)&&/^(odd|even|both)$/.test(p.harmonics);
+}
+function loadPresets(){
+  try{
+    var o=JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if(o&&o.schema==='chladni-08'&&o.presets&&o.presets.length===8){
+      var out=[],i;
+      for(i=0;i<8;i++){if(o.presets[i]!==null&&!valid(o.presets[i]))return EXAMPLE;out.push(o.presets[i]);}
+      return out;
+    }
+  }catch(e){}
+  return EXAMPLE;
+}
+function loadRange(){
+  try{var s=JSON.parse(localStorage.getItem(CONFIG_KEY));if(s&&s.minHz>=20&&s.maxHz<=4000&&s.minHz<s.maxHz)return s;}catch(e){}
+  return {minHz:20,maxHz:4000};
+}
+var presets=loadPresets(),range=loadRange();
+function playable(i){var p=presets[i];return !!p&&p.frequencyHz>=range.minHz&&p.frequencyHz<=range.maxHz;}
+
+// Same waveform math as dsp.js (oscillator + parity fold), turned into a PeriodicWave per pad.
+function osc(t,w){if(w==='sawtooth')return 2*t-1;if(w==='triangle')return 1-4*Math.abs(t-.5);return Math.sin(2*Math.PI*t);}
+function reflect(x){var w=((x+1)%4+4)%4;return w<=2?w-1:3-w;}
+function fold(x,pct,h){
+  if(pct<=0)return x;
+  var a=pct/100,d=x*(1+8*a),b=.55*a,odd=reflect(d),even=(reflect(d+b)+reflect(-d+b))*.5;
+  return h==='even'?x+even:h==='both'?odd+even:odd;
+}
+function periodicWave(ctx,p){
+  var N=512,H=64,s=[],i,k,re=new Float32Array(H+1),im=new Float32Array(H+1);
+  for(i=0;i<N;i++)s.push(fold(osc(i/N,p.wave),p.foldPct,p.harmonics));
+  for(k=1;k<=H;k++){
+    var c=0,si=0;
+    for(i=0;i<N;i++){var ph=2*Math.PI*k*i/N;c+=s[i]*Math.cos(ph);si+=s[i]*Math.sin(ph);}
+    re[k]=2*c/N;im[k]=2*si/N;
+  }
+  return ctx.createPeriodicWave(re,im);
+}
+
+var ctx=null,waves=[],voice=null,activePad=null,audioOn=false,master=1;
+var $=function(id){return document.getElementById(id);};
+
+function enableAudio(){
+  var C=window.AudioContext||window.webkitAudioContext;
+  if(!C){$('status').innerHTML='BROWSER TANPA AUDIO';return;}
+  if(!ctx){
+    ctx=new C();
+    for(var i=0;i<8;i++)waves.push(presets[i]?periodicWave(ctx,presets[i]):null);
+  }
+  // iOS unlock: a silent buffer started inside the touch handler.
+  var b=ctx.createBufferSource();b.buffer=ctx.createBuffer(1,1,22050);b.connect(ctx.destination);
+  if(b.start)b.start(0);else b.noteOn(0);
+  if(ctx.resume)ctx.resume();
+  audioOn=true;render();
+}
+function disableAudio(){stopSeq();release();audioOn=false;render();}
+
+function startVoice(i){
+  stopVoice();
+  var p=presets[i],t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain(),lvl=p.levelPct/100*master*.9;
+  o.setPeriodicWave(waves[i]);o.frequency.value=p.frequencyHz;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(lvl,t+.02);
+  o.connect(g);g.connect(ctx.destination);
+  if(o.start)o.start(t);else o.noteOn(t);
+  voice={o:o,g:g,pad:i};
+}
+function stopVoice(){
+  if(!voice)return;
+  var t=ctx.currentTime,v=voice;voice=null;
+  v.g.gain.cancelScheduledValues(t);v.g.gain.setValueAtTime(v.g.gain.value,t);v.g.gain.linearRampToValueAtTime(0,t+.03);
+  try{if(v.o.stop)v.o.stop(t+.05);else v.o.noteOff(t+.05);}catch(e){}
+}
+function press(i){
+  if(activePad!==null||!playable(i))return;
+  if(!audioOn)enableAudio();
+  if(!ctx)return;
+  activePad=i;startVoice(i);render();
+}
+function release(){if(activePad===null)return;activePad=null;stopVoice();render();}
+
+// Sequencer: 3 s per slot, loops; random mode shuffles each cycle, no repeat across the seam.
+var seq={on:false,random:false,queue:[],last:null,timer:null};
+function stepSeq(){
+  if(!seq.on)return;
+  if(!seq.queue.length){
+    var q=[0,1,2,3,4,5,6,7],i,j,tmp;
+    if(seq.random){
+      for(i=7;i>0;i--){j=Math.floor(Math.random()*(i+1));tmp=q[i];q[i]=q[j];q[j]=tmp;}
+      if(q[0]===seq.last){tmp=q[0];q[0]=q[1];q[1]=tmp;}
+    }
+    seq.queue=q;
+  }
+  var n=seq.queue.shift();seq.last=n;
+  activePad=null;stopVoice();
+  if(playable(n)){activePad=n;startVoice(n);}else activePad=n;
+  render(!playable(n));
+  seq.timer=setTimeout(stepSeq,STEP_MS);
+}
+function startSeq(){if(!audioOn)enableAudio();if(!ctx)return;stopSeq();seq.on=true;seq.queue=[];stepSeq();}
+function stopSeq(){if(!seq.on)return;seq.on=false;clearTimeout(seq.timer);seq.timer=null;seq.queue=[];activePad=null;stopVoice();render();}
+
+// UI
+var padEls=[];
+(function build(){
+  var box=$('pads'),i,el,p;
+  for(i=0;i<8;i++){
+    p=presets[i];el=document.createElement('div');
+    el.className='pad'+(i%2?' alt':'')+(playable(i)?'':' empty');
+    el.innerHTML='<div><b>'+(i+1)+'</b><i>'+(p?p.frequencyHz+' Hz':'KOSONG')+(p&&!playable(i)?' · LUAR BATAS':'')+'</i></div>';
+    el.setAttribute('data-i',i);box.appendChild(el);padEls.push(el);
+  }
+})();
+function render(silentStep){
+  var i;
+  for(i=0;i<8;i++){
+    var c=padEls[i].className.replace(/ active/g,'');
+    padEls[i].className=c+(activePad===i&&!silentStep?' active':'');
+  }
+  var a=$('audio');a.className=audioOn?'on':'';a.innerHTML=audioOn?'AUDIO NYALA':'NYALAKAN AUDIO';
+  var p=activePad!==null&&!silentStep?presets[activePad]:null;
+  $('hz').innerHTML=p?p.frequencyHz.toFixed(1)+' <small>Hz</small>':'— <small>Hz</small>';
+  $('status').innerHTML=!audioOn?'AUDIO MATI':seq.on?'SEQUENCE · PAD '+(activePad+1)+(silentStep?' (DIAM)':''):p?'PAD '+(activePad+1):'MUTE';
+  var pl=$('play');pl.className=seq.on?'on':'';pl.innerHTML=seq.on?'■ STOP':'▶ PLAY';
+  $('ord').className=seq.random?'':'sel';$('rnd').className=seq.random?'sel':'';
+}
+function padIndex(target){
+  while(target&&target!==document){if(target.getAttribute&&target.getAttribute('data-i')!==null)return +target.getAttribute('data-i');target=target.parentNode;}
+  return null;
+}
+function onDown(e){
+  var i=padIndex(e.target);if(i===null)return;
+  if(e.cancelable)e.preventDefault();
+  stopSeq();press(i);
+}
+function onUp(){if(!seq.on)release();}
+var pads=$('pads');
+pads.addEventListener('touchstart',onDown,false);
+pads.addEventListener('mousedown',onDown,false);
+document.addEventListener('touchend',onUp,false);
+document.addEventListener('touchcancel',onUp,false);
+document.addEventListener('mouseup',onUp,false);
+
+function tap(id,fn){
+  var el=$(id),touched=false;
+  el.addEventListener('touchend',function(e){if(e.cancelable)e.preventDefault();touched=true;fn();},false);
+  el.addEventListener('click',function(){if(touched){touched=false;return;}fn();},false);
+}
+tap('audio',function(){audioOn?disableAudio():enableAudio();});
+tap('play',function(){seq.on?stopSeq():startSeq();});
+tap('ord',function(){if(seq.random){seq.random=false;stopSeq();render();}});
+tap('rnd',function(){if(!seq.random){seq.random=true;stopSeq();render();}});
+function setLevel(){master=+$('level').value/100;$('level-val').innerHTML=$('level').value+'%';
+  if(voice){var p=presets[voice.pad];voice.g.gain.cancelScheduledValues(ctx.currentTime);voice.g.gain.setValueAtTime(p.levelPct/100*master*.9,ctx.currentTime);}}
+$('level').addEventListener('input',setLevel,false);
+$('level').addEventListener('change',setLevel,false);
+
+// Keyboard 1-8 for desktop testing.
+var keyDown=null;
+document.addEventListener('keydown',function(e){
+  var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
+  if(n===null||keyDown!==null)return;keyDown=n;stopSeq();press(n);
+},false);
+document.addEventListener('keyup',function(e){
+  var n=e.keyCode>=49&&e.keyCode<=56?e.keyCode-49:e.keyCode>=97&&e.keyCode<=104?e.keyCode-97:null;
+  if(n!==null&&n===keyDown){keyDown=null;release();}
+},false);
+window.addEventListener('pagehide',function(){stopSeq();release();},false);
+render();
+})();
+</script>
+</body>
+</html>
